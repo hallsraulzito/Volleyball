@@ -1,38 +1,13 @@
-import { useState } from "react";
-
-type PosicaoJogador =
-  | "Levantador"
-  | "Ponteiro"
-  | "Central"
-  | "Líbero"
-  | "Oposto";
-
-type ModoTorneio = "liga" | "grupos-mata-mata" | "mata-mata";
-
-interface Jogador {
-  id: number;
-  nome: string;
-  posicao: PosicaoJogador | "";
-  numero: number;
-}
-
-interface Time {
-  id: number;
-  nome: string;
-  jogadores: Jogador[];
-}
-
-interface Partida {
-  id: number;
-  timeA: string;
-  timeB: string;
-  modo: ModoTorneio;
-  grupo?: "A" | "B";
-  fase?: string;
-  placarA?: number | "";
-  placarB?: number | "";
-  finalizada?: boolean;
-}
+import { useState, type ChangeEvent } from "react";
+import {
+  useTorneio,
+  type EstadoSorteador,
+  type Jogador,
+  type ModoTorneio,
+  type Partida,
+  type PosicaoJogador,
+  type Time,
+} from "./TorneioContext";
 
 interface LinhaClassificacao {
   time: string;
@@ -122,12 +97,14 @@ function calcularClassificacao(
     }
   }
 
-  return Array.from(mapa.values()).sort((a, b) => {
-    if (b.pontos !== a.pontos) return b.pontos - a.pontos;
-    if (b.vitorias !== a.vitorias) return b.vitorias - a.vitorias;
-    if (b.saldo !== a.saldo) return b.saldo - a.saldo;
-    return b.pro - a.pro;
-  });
+  return Array.from(mapa.values()).sort(
+    (a: LinhaClassificacao, b: LinhaClassificacao) => {
+      if (b.pontos !== a.pontos) return b.pontos - a.pontos;
+      if (b.vitorias !== a.vitorias) return b.vitorias - a.vitorias;
+      if (b.saldo !== a.saldo) return b.saldo - a.saldo;
+      return b.pro - a.pro;
+    },
+  );
 }
 
 function formatarTituloFase(fase: string): string {
@@ -138,7 +115,7 @@ function formatarTituloFase(fase: string): string {
 }
 
 function ordenarFases(fases: string[]): string[] {
-  return [...fases].sort((a, b) => {
+  return [...fases].sort((a: string, b: string) => {
     if (a === "final") return 1;
     if (b === "final") return -1;
     const numA = Number(a.replace("fase", ""));
@@ -161,10 +138,12 @@ function obterVencedor(partida: Partida): string | null {
 
 function obterNumeroProximaFase(partidasAtuais: Partida[]): number {
   const fasesNumericas = partidasAtuais
-    .map((p) => p.fase)
-    .filter((f): f is string => Boolean(f && f.startsWith("fase")))
-    .map((f) => Number(f.replace("fase", "")))
-    .filter((n) => !Number.isNaN(n));
+    .map((p: Partida) => p.fase)
+    .filter((f: string | undefined): f is string =>
+      Boolean(f && f.startsWith("fase")),
+    )
+    .map((f: string) => Number(f.replace("fase", "")))
+    .filter((n: number) => !Number.isNaN(n));
 
   return fasesNumericas.length === 0 ? 1 : Math.max(...fasesNumericas) + 1;
 }
@@ -226,51 +205,76 @@ function gerarConfrontosEliminatorios(
 }
 
 function Sorteador() {
-  const [times, setTimes] = useState<Time[]>([]);
-  const [modoTorneio, setModoTorneio] = useState<ModoTorneio>("liga");
-  const [partidas, setPartidas] = useState<Partida[]>([]);
+  const { sorteador, setSorteador } = useTorneio();
+  const { times, modoTorneio, partidas, aviso } = sorteador;
+
   const [nomeJogador, setNomeJogador] = useState("");
   const [posicaoJogador, setPosicaoJogador] = useState<PosicaoJogador | "">("");
   const [numeroJogador, setNumeroJogador] = useState<number | "">("");
   const [nomeTime, setNomeTime] = useState("");
   const [timeJogador, setTimeJogador] = useState<number | "">("");
-  const [aviso, setAviso] = useState<string | null>(null);
 
-  const timeSelecionado = times.find((t) => t.id === timeJogador);
+  const setAviso = (novoAviso: string | null) => {
+    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
+      ...prev,
+      aviso: novoAviso,
+    }));
+  };
+
+  const setModoTorneio = (novoModo: ModoTorneio) => {
+    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
+      ...prev,
+      modoTorneio: novoModo,
+    }));
+  };
+
+  const setPartidas = (
+    atualizador: Partida[] | ((prev: Partida[]) => Partida[]),
+  ) => {
+    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
+      ...prev,
+      partidas:
+        typeof atualizador === "function"
+          ? atualizador(prev.partidas)
+          : atualizador,
+    }));
+  };
+
+  const timeSelecionado = times.find((t: Time) => t.id === timeJogador);
   const vagasRestantes = timeSelecionado
     ? Math.max(0, LIMITE_JOGADORES - timeSelecionado.jogadores.length)
     : LIMITE_JOGADORES;
 
-  const partidasGrupos = partidas.filter((p) => p.fase === "grupos");
-  const partidasLiga = partidas.filter((p) => p.modo === "liga");
+  const partidasGrupos = partidas.filter((p: Partida) => p.fase === "grupos");
+  const partidasLiga = partidas.filter((p: Partida) => p.modo === "liga");
   const partidasEliminatorias = partidas.filter(
-    (p) => p.fase && p.fase !== "grupos",
+    (p: Partida) => Boolean(p.fase && p.fase !== "grupos"),
   );
 
   const fasesEliminatoriasOrdenadas = ordenarFases(
     Array.from(
       new Set(
         partidasEliminatorias
-          .map((p) => p.fase)
-          .filter((f): f is string => Boolean(f)),
+          .map((p: Partida) => p.fase)
+          .filter((f: string | undefined): f is string => Boolean(f)),
       ),
     ),
   );
 
-  const partidaFinal = partidas.find((p) => p.fase === "final");
+  const partidaFinal = partidas.find((p: Partida) => p.fase === "final");
 
   const partidasGrupoA = partidas.filter(
-    (p) => p.modo === "grupos-mata-mata" && p.grupo === "A",
+    (p: Partida) => p.modo === "grupos-mata-mata" && p.grupo === "A",
   );
   const partidasGrupoB = partidas.filter(
-    (p) => p.modo === "grupos-mata-mata" && p.grupo === "B",
+    (p: Partida) => p.modo === "grupos-mata-mata" && p.grupo === "B",
   );
 
   const timesGrupoA = Array.from(
-    new Set(partidasGrupoA.flatMap((j) => [j.timeA, j.timeB])),
+    new Set(partidasGrupoA.flatMap((j: Partida) => [j.timeA, j.timeB])),
   );
   const timesGrupoB = Array.from(
-    new Set(partidasGrupoB.flatMap((j) => [j.timeA, j.timeB])),
+    new Set(partidasGrupoB.flatMap((j: Partida) => [j.timeA, j.timeB])),
   );
 
   const classificacaoGrupoA = calcularClassificacao(
@@ -289,10 +293,14 @@ function Sorteador() {
       return;
     }
 
-    setTimes((prev) => [
+    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
       ...prev,
-      { id: Date.now(), nome: nomeTime.trim(), jogadores: [] },
-    ]);
+      aviso: null,
+      times: [
+        ...prev.times,
+        { id: Date.now(), nome: nomeTime.trim(), jogadores: [] },
+      ],
+    }));
     setNomeTime("");
   }
 
@@ -319,7 +327,9 @@ function Sorteador() {
       return;
     }
 
-    if (timeSelecionado.jogadores.some((j) => j.numero === numeroFinal)) {
+    if (
+      timeSelecionado.jogadores.some((j: Jogador) => j.numero === numeroFinal)
+    ) {
       setAviso(
         `O número ${numeroFinal} já está sendo usado no time ${timeSelecionado.nome}.`,
       );
@@ -333,13 +343,15 @@ function Sorteador() {
       numero: numeroFinal,
     };
 
-    setTimes((prev) =>
-      prev.map((time) =>
+    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
+      ...prev,
+      aviso: null,
+      times: prev.times.map((time: Time) =>
         time.id === timeJogador
           ? { ...time, jogadores: [...time.jogadores, novoJogador] }
           : time,
       ),
-    );
+    }));
 
     setNomeJogador("");
     setPosicaoJogador("");
@@ -359,13 +371,13 @@ function Sorteador() {
 
     const minimoJogadores = MINIMO_JOGADORES_POR_TIME[modoTorneio];
     const timesInsuficientes = times.filter(
-      (time) => time.jogadores.length < minimoJogadores,
+      (time: Time) => time.jogadores.length < minimoJogadores,
     );
 
     if (timesInsuficientes.length > 0) {
       setAviso(
         `Os seguintes times não possuem jogadores suficientes para o modo selecionado (${minimoJogadores} jogadores): ${timesInsuficientes
-          .map((t) => t.nome)
+          .map((t: Time) => t.nome)
           .join(", ")}`,
       );
       return;
@@ -377,7 +389,7 @@ function Sorteador() {
 
     if (modoTorneio === "liga") {
       const { partidas: jogosLiga } = gerarConfrontosTodosContraTodos(
-        embaralhados.map((t) => t.nome),
+        embaralhados.map((t: Time) => t.nome),
         modoTorneio,
         baseId,
         contadorId,
@@ -388,7 +400,7 @@ function Sorteador() {
 
     if (modoTorneio === "mata-mata") {
       const { partidasFase } = gerarConfrontosEliminatorios(
-        embaralhados.map((t) => t.nome),
+        embaralhados.map((t: Time) => t.nome),
         "fase1",
         modoTorneio,
         baseId,
@@ -405,7 +417,7 @@ function Sorteador() {
     if (excedentes.length > 0) {
       setAviso(
         `Limite máximo de ${MAXIMO_TIMES_POR_GRUPO} times por grupo atingido. Times fora dos grupos: ${excedentes
-          .map((t) => t.nome)
+          .map((t: Time) => t.nome)
           .join(", ")}`,
       );
     }
@@ -420,10 +432,10 @@ function Sorteador() {
     ];
 
     const geradas: Partida[] = [];
-    grupos.forEach((grupo, idx) => {
+    grupos.forEach((grupo: Time[], idx: number) => {
       const letraGrupo = idx === 0 ? "A" : "B";
       const res = gerarConfrontosTodosContraTodos(
-        grupo.map((t) => t.nome),
+        grupo.map((t: Time) => t.nome),
         modoTorneio,
         baseId,
         contadorId,
@@ -442,8 +454,8 @@ function Sorteador() {
     lado: "placarA" | "placarB",
     valor: number | "",
   ) {
-    setPartidas((prev) =>
-      prev.map((partida) => {
+    setPartidas((prev: Partida[]) =>
+      prev.map((partida: Partida) => {
         if (partida.id !== idPartida) return partida;
         const atualizado = { ...partida, [lado]: valor };
         const temA = typeof atualizado.placarA === "number";
@@ -486,7 +498,7 @@ function Sorteador() {
     );
 
     if (partidasFase.length > 0) {
-      setPartidas((prev) => [...prev, ...partidasFase]);
+      setPartidas((prev: Partida[]) => [...prev, ...partidasFase]);
     }
   }
 
@@ -494,13 +506,13 @@ function Sorteador() {
     setAviso(null);
 
     if (modoTorneio === "grupos-mata-mata") {
-      const jogosGrupos = partidas.filter((p) => p.fase === "grupos");
+      const jogosGrupos = partidas.filter((p: Partida) => p.fase === "grupos");
       const todosGruposFinalizados =
         jogosGrupos.length > 0 &&
-        jogosGrupos.every((p) => obterVencedor(p) !== null);
+        jogosGrupos.every((p: Partida) => obterVencedor(p) !== null);
 
       const eliminatoriasExistentes = partidas.filter(
-        (p) => p.fase && p.fase !== "grupos",
+        (p: Partida) => Boolean(p.fase && p.fase !== "grupos"),
       );
 
       if (todosGruposFinalizados && eliminatoriasExistentes.length === 0) {
@@ -527,7 +539,7 @@ function Sorteador() {
         );
 
         if (partidasFase.length > 0) {
-          setPartidas((prev) => [...prev, ...partidasFase]);
+          setPartidas((prev: Partida[]) => [...prev, ...partidasFase]);
         }
         return;
       }
@@ -542,7 +554,7 @@ function Sorteador() {
         }
 
         const jogosUltimaFase = eliminatoriasExistentes.filter(
-          (p) => p.fase === ultimaFaseNome,
+          (p: Partida) => p.fase === ultimaFaseNome,
         );
         const proximoNumero = obterNumeroProximaFase(partidas);
         const proximaFaseNome =
@@ -571,7 +583,7 @@ function Sorteador() {
       }
 
       const jogosUltimaFase = ultimaFaseNome
-        ? partidas.filter((p) => p.fase === ultimaFaseNome)
+        ? partidas.filter((p: Partida) => p.fase === ultimaFaseNome)
         : partidas;
       const proximoNumero = obterNumeroProximaFase(partidas);
       const proximaFaseNome =
@@ -595,7 +607,7 @@ function Sorteador() {
           </tr>
         </thead>
         <tbody>
-          {lista.map((partida, index) => (
+          {lista.map((partida: Partida, index: number) => (
             <tr key={partida.id}>
               <td>{index + 1}</td>
               <td>{partida.timeA}</td>
@@ -604,7 +616,7 @@ function Sorteador() {
                   type="number"
                   min={0}
                   value={partida.placarA ?? ""}
-                  onChange={(e) =>
+                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
                     handleAtualizarPlacar(
                       partida.id,
                       "placarA",
@@ -617,7 +629,7 @@ function Sorteador() {
                   type="number"
                   min={0}
                   value={partida.placarB ?? ""}
-                  onChange={(e) =>
+                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
                     handleAtualizarPlacar(
                       partida.id,
                       "placarB",
@@ -658,7 +670,7 @@ function Sorteador() {
             </tr>
           </thead>
           <tbody>
-            {linhas.map((linha, idx) => (
+            {linhas.map((linha: LinhaClassificacao, idx: number) => (
               <tr key={linha.time}>
                 <td>{idx + 1}</td>
                 <td>{linha.time}</td>
@@ -713,7 +725,9 @@ function Sorteador() {
             type="text"
             placeholder="Nome do time"
             value={nomeTime}
-            onChange={(e) => setNomeTime(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLInputElement>) =>
+              setNomeTime(e.target.value)
+            }
           />
           <button
             type="button"
@@ -736,7 +750,9 @@ function Sorteador() {
             type="text"
             placeholder="Nome do jogador"
             value={nomeJogador}
-            onChange={(e) => setNomeJogador(e.target.value)}
+            onChange={(e: ChangeEvent<HTMLInputElement>) =>
+              setNomeJogador(e.target.value)
+            }
           />
           <input
             className="input-numero"
@@ -744,7 +760,7 @@ function Sorteador() {
             min={1}
             placeholder="Número"
             value={numeroJogador}
-            onChange={(e) =>
+            onChange={(e: ChangeEvent<HTMLInputElement>) =>
               setNumeroJogador(
                 e.target.value === "" ? "" : Number(e.target.value),
               )
@@ -753,12 +769,12 @@ function Sorteador() {
           <select
             className="select-posicao"
             value={posicaoJogador}
-            onChange={(e) =>
+            onChange={(e: ChangeEvent<HTMLSelectElement>) =>
               setPosicaoJogador(e.target.value as PosicaoJogador | "")
             }
           >
             <option value="">Selecione a posição</option>
-            {POSICOES.map((posicao) => (
+            {POSICOES.map((posicao: PosicaoJogador) => (
               <option key={posicao} value={posicao}>
                 {posicao}
               </option>
@@ -767,14 +783,14 @@ function Sorteador() {
           <select
             className="select-time"
             value={timeJogador}
-            onChange={(e) =>
+            onChange={(e: ChangeEvent<HTMLSelectElement>) =>
               setTimeJogador(
                 e.target.value === "" ? "" : Number(e.target.value),
               )
             }
           >
             <option value="">Informe o time do jogador</option>
-            {times.map((time) => (
+            {times.map((time: Time) => (
               <option key={time.id} value={time.id}>
                 {time.nome}
               </option>
@@ -791,7 +807,7 @@ function Sorteador() {
       </fieldset>
 
       <div className="times-lista">
-        {times.map((time) => (
+        {times.map((time: Time) => (
           <section key={time.id} className="time-card">
             <h2 className="time-titulo">{time.nome}</h2>
             <table className="tabela-time">
@@ -803,7 +819,7 @@ function Sorteador() {
                 </tr>
               </thead>
               <tbody>
-                {time.jogadores.map((jogador) => (
+                {time.jogadores.map((jogador: Jogador) => (
                   <tr key={jogador.id}>
                     <td>{jogador.nome}</td>
                     <td>{jogador.posicao}</td>
@@ -818,7 +834,9 @@ function Sorteador() {
 
       <select
         value={modoTorneio}
-        onChange={(e) => setModoTorneio(e.target.value as ModoTorneio)}
+        onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+          setModoTorneio(e.target.value as ModoTorneio)
+        }
       >
         <option value="liga">Liga</option>
         <option value="grupos-mata-mata">Grupos + Mata-mata</option>
@@ -851,9 +869,9 @@ function Sorteador() {
           classificacaoGrupoB,
         )}
 
-      {fasesEliminatoriasOrdenadas.map((faseNome) => {
+      {fasesEliminatoriasOrdenadas.map((faseNome: string) => {
         const jogosDaFase = partidasEliminatorias.filter(
-          (p) => p.fase === faseNome,
+          (p: Partida) => p.fase === faseNome,
         );
         return (
           <section key={faseNome} className="time-card tabela-jogos">

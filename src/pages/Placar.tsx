@@ -1,12 +1,9 @@
-import { useState } from "react";
-
-interface SnapshotPlacar {
-  pontos: [number, number];
-  sets: [number, number];
-  placarSets: Array<[number, number]>;
-  setAtual: number;
-  saque: 0 | 1;
-}
+import {
+  ESTADO_INICIAL_PLACAR,
+  useTorneio,
+  type EstadoPlacar,
+  type SnapshotPlacar,
+} from "./TorneioContext";
 
 const criarSnapshot = (
   pontos: [number, number],
@@ -17,20 +14,25 @@ const criarSnapshot = (
 ): SnapshotPlacar => ({
   pontos: [...pontos] as [number, number],
   sets: [...sets] as [number, number],
-  placarSets: placarSets.map((par) => [...par] as [number, number]),
+  placarSets: placarSets.map(
+    (par: [number, number]) => [...par] as [number, number],
+  ),
   setAtual,
   saque,
 });
 
 function Placar() {
-  const [nomes, setNomes] = useState<[string, string]>(["Time A", "Time B"]);
-  const [pontos, setPontos] = useState<[number, number]>([0, 0]);
-  const [sets, setSets] = useState<[number, number]>([0, 0]);
-  const [placarSets, setPlacarSets] = useState<Array<[number, number]>>([]);
-  const [setAtual, setSetAtual] = useState<number>(1);
-  const [saque, setSaque] = useState<0 | 1>(0);
-  const [historico, setHistorico] = useState<SnapshotPlacar[]>([]);
-  const [vencedorJogo, setVencedorJogo] = useState<number | null>(null);
+  const { placar, setPlacar } = useTorneio();
+  const {
+    nomes,
+    pontos,
+    sets,
+    placarSets,
+    setAtual,
+    saque,
+    historico,
+    vencedorJogo,
+  } = placar;
 
   const metaPontos = setAtual === 5 ? 15 : 25;
 
@@ -40,69 +42,102 @@ function Placar() {
   const registrarPonto = (time: 0 | 1) => {
     if (vencedorJogo !== null) return;
 
-    setHistorico((prev) => [
-      ...prev,
-      criarSnapshot(pontos, sets, placarSets, setAtual, saque),
-    ]);
+    setPlacar((prev: EstadoPlacar): EstadoPlacar => {
+      if (prev.vencedorJogo !== null) return prev;
 
-    const novosPontos: [number, number] = [...pontos];
-    novosPontos[time] += 1;
+      const metaAtual = prev.setAtual === 5 ? 15 : 25;
+      const snapshot = criarSnapshot(
+        prev.pontos,
+        prev.sets,
+        prev.placarSets,
+        prev.setAtual,
+        prev.saque,
+      );
 
-    const pTime = novosPontos[time];
-    const pAdversario = novosPontos[time === 0 ? 1 : 0];
-    const venceuSet = pTime >= metaPontos && pTime - pAdversario >= 2;
+      const novosPontos: [number, number] = [...prev.pontos];
+      novosPontos[time] += 1;
 
-    if (venceuSet) {
-      const novosSets: [number, number] = [...sets];
-      novosSets[time] += 1;
-      const novosPlacarSets = [...placarSets, novosPontos];
+      const pTime = novosPontos[time];
+      const pAdversario = novosPontos[time === 0 ? 1 : 0];
+      const venceuSet = pTime >= metaAtual && pTime - pAdversario >= 2;
 
-      setSets(novosSets);
-      setPlacarSets(novosPlacarSets);
+      if (venceuSet) {
+        const novosSets: [number, number] = [...prev.sets];
+        novosSets[time] += 1;
+        const novosPlacarSets: Array<[number, number]> = [
+          ...prev.placarSets,
+          novosPontos,
+        ];
 
-      if (novosSets[time] === 3) {
-        setPontos(novosPontos);
-        setVencedorJogo(time);
-        return;
+        if (novosSets[time] === 3) {
+          return {
+            ...prev,
+            pontos: novosPontos,
+            sets: novosSets,
+            placarSets: novosPlacarSets,
+            vencedorJogo: time,
+            historico: [...prev.historico, snapshot],
+          };
+        }
+
+        return {
+          ...prev,
+          pontos: [0, 0],
+          sets: novosSets,
+          placarSets: novosPlacarSets,
+          setAtual: prev.setAtual + 1,
+          saque: time,
+          historico: [...prev.historico, snapshot],
+        };
       }
 
-      setPontos([0, 0]);
-      setSetAtual((prev) => prev + 1);
-      setSaque(time);
-    } else {
-      setPontos(novosPontos);
-      setSaque(time);
-    }
+      return {
+        ...prev,
+        pontos: novosPontos,
+        saque: time,
+        historico: [...prev.historico, snapshot],
+      };
+    });
   };
 
   const desfazer = () => {
-    if (historico.length === 0) return;
-
-    const ultimo = historico[historico.length - 1];
-    setPontos(ultimo.pontos);
-    setSets(ultimo.sets);
-    setPlacarSets(ultimo.placarSets);
-    setSetAtual(ultimo.setAtual);
-    setSaque(ultimo.saque);
-    setVencedorJogo(null);
-    setHistorico((prev) => prev.slice(0, -1));
+    setPlacar((prev: EstadoPlacar): EstadoPlacar => {
+      if (prev.historico.length === 0) return prev;
+      const ultimo = prev.historico[prev.historico.length - 1];
+      return {
+        ...prev,
+        pontos: [...ultimo.pontos] as [number, number],
+        sets: [...ultimo.sets] as [number, number],
+        placarSets: ultimo.placarSets.map(
+          (par: [number, number]) => [...par] as [number, number],
+        ),
+        setAtual: ultimo.setAtual,
+        saque: ultimo.saque,
+        vencedorJogo: null,
+        historico: prev.historico.slice(0, -1),
+      };
+    });
   };
 
   const reiniciarPartida = () => {
-    setPontos([0, 0]);
-    setSets([0, 0]);
-    setPlacarSets([]);
-    setSetAtual(1);
-    setSaque(0);
-    setHistorico([]);
-    setVencedorJogo(null);
+    setPlacar((prev: EstadoPlacar): EstadoPlacar => ({
+      ...ESTADO_INICIAL_PLACAR,
+      nomes: [...prev.nomes] as [string, string],
+      pontos: [...ESTADO_INICIAL_PLACAR.pontos] as [number, number],
+      sets: [...ESTADO_INICIAL_PLACAR.sets] as [number, number],
+      placarSets: [],
+      historico: [],
+    }));
   };
 
   const alterarNome = (indice: 0 | 1, novoNome: string) => {
-    setNomes((prev) => {
-      const copia: [string, string] = [...prev];
+    setPlacar((prev: EstadoPlacar): EstadoPlacar => {
+      const copia: [string, string] = [...prev.nomes];
       copia[indice] = novoNome;
-      return copia;
+      return {
+        ...prev,
+        nomes: copia,
+      };
     });
   };
 
@@ -118,7 +153,7 @@ function Placar() {
 
       {placarSets.length > 0 && (
         <div className="placar-historico-sets">
-          {placarSets.map((par, idx) => (
+          {placarSets.map((par: [number, number], idx: number) => (
             <span key={idx} className="set-badge">
               Set {idx + 1}: {par[0]} × {par[1]}
             </span>
