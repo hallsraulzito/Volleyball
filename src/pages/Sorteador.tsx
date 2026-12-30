@@ -1,0 +1,889 @@
+import { useState } from "react";
+
+type PosicaoJogador =
+  | "Levantador"
+  | "Ponteiro"
+  | "Central"
+  | "Líbero"
+  | "Oposto";
+
+type ModoTorneio = "liga" | "grupos-mata-mata" | "mata-mata";
+
+interface Jogador {
+  id: number;
+  nome: string;
+  posicao: PosicaoJogador | "";
+  numero: number;
+}
+
+interface Time {
+  id: number;
+  nome: string;
+  jogadores: Jogador[];
+}
+
+interface Partida {
+  id: number;
+  timeA: string;
+  timeB: string;
+  modo: ModoTorneio;
+  grupo?: "A" | "B";
+  fase?: string;
+  placarA?: number | "";
+  placarB?: number | "";
+  finalizada?: boolean;
+}
+
+interface LinhaClassificacao {
+  time: string;
+  jogos: number;
+  vitorias: number;
+  derrotas: number;
+  pontos: number;
+  pro: number;
+  contra: number;
+  saldo: number;
+}
+
+const LIMITE_JOGADORES = 14;
+const MAXIMO_TIMES_POR_GRUPO = 4;
+const PONTOS_POR_VITORIA = 3;
+
+const POSICOES: PosicaoJogador[] = [
+  "Levantador",
+  "Ponteiro",
+  "Central",
+  "Líbero",
+  "Oposto",
+];
+
+const MINIMO_TIMES: Record<ModoTorneio, number> = {
+  liga: 3,
+  "grupos-mata-mata": 8,
+  "mata-mata": 4,
+};
+
+const MINIMO_JOGADORES_POR_TIME: Record<ModoTorneio, number> = {
+  liga: 6,
+  "grupos-mata-mata": 6,
+  "mata-mata": 6,
+};
+
+function calcularClassificacao(
+  nomesTimes: string[],
+  jogos: Partida[],
+): LinhaClassificacao[] {
+  const mapa = new Map<string, LinhaClassificacao>();
+
+  for (const nome of nomesTimes) {
+    mapa.set(nome, {
+      time: nome,
+      jogos: 0,
+      vitorias: 0,
+      derrotas: 0,
+      pontos: 0,
+      pro: 0,
+      contra: 0,
+      saldo: 0,
+    });
+  }
+
+  for (const jogo of jogos) {
+    if (typeof jogo.placarA !== "number" || typeof jogo.placarB !== "number") {
+      continue;
+    }
+    if (jogo.placarA === jogo.placarB) {
+      continue;
+    }
+
+    const rowA = mapa.get(jogo.timeA);
+    const rowB = mapa.get(jogo.timeB);
+    if (!rowA || !rowB) continue;
+
+    rowA.jogos += 1;
+    rowB.jogos += 1;
+
+    rowA.pro += jogo.placarA;
+    rowA.contra += jogo.placarB;
+    rowA.saldo = rowA.pro - rowA.contra;
+
+    rowB.pro += jogo.placarB;
+    rowB.contra += jogo.placarA;
+    rowB.saldo = rowB.pro - rowB.contra;
+
+    if (jogo.placarA > jogo.placarB) {
+      rowA.vitorias += 1;
+      rowA.pontos += PONTOS_POR_VITORIA;
+      rowB.derrotas += 1;
+    } else {
+      rowB.vitorias += 1;
+      rowB.pontos += PONTOS_POR_VITORIA;
+      rowA.derrotas += 1;
+    }
+  }
+
+  return Array.from(mapa.values()).sort((a, b) => {
+    if (b.pontos !== a.pontos) return b.pontos - a.pontos;
+    if (b.vitorias !== a.vitorias) return b.vitorias - a.vitorias;
+    if (b.saldo !== a.saldo) return b.saldo - a.saldo;
+    return b.pro - a.pro;
+  });
+}
+
+function formatarTituloFase(fase: string): string {
+  if (fase === "final") return "Final";
+  const match = /^fase(\d+)$/.exec(fase);
+  if (match) return `Fase ${match[1]}`;
+  return fase;
+}
+
+function ordenarFases(fases: string[]): string[] {
+  return [...fases].sort((a, b) => {
+    if (a === "final") return 1;
+    if (b === "final") return -1;
+    const numA = Number(a.replace("fase", ""));
+    const numB = Number(b.replace("fase", ""));
+    if (!Number.isNaN(numA) && !Number.isNaN(numB)) return numA - numB;
+    return a.localeCompare(b);
+  });
+}
+
+function obterVencedor(partida: Partida): string | null {
+  if (
+    typeof partida.placarA !== "number" ||
+    typeof partida.placarB !== "number" ||
+    partida.placarA === partida.placarB
+  ) {
+    return null;
+  }
+  return partida.placarA > partida.placarB ? partida.timeA : partida.timeB;
+}
+
+function obterNumeroProximaFase(partidasAtuais: Partida[]): number {
+  const fasesNumericas = partidasAtuais
+    .map((p) => p.fase)
+    .filter((f): f is string => Boolean(f && f.startsWith("fase")))
+    .map((f) => Number(f.replace("fase", "")))
+    .filter((n) => !Number.isNaN(n));
+
+  return fasesNumericas.length === 0 ? 1 : Math.max(...fasesNumericas) + 1;
+}
+
+function gerarConfrontosTodosContraTodos(
+  nomesTimes: string[],
+  modo: ModoTorneio,
+  baseId: number,
+  contadorInicial: number,
+  grupo?: "A" | "B",
+  fase?: string,
+): { partidas: Partida[]; proximoContador: number } {
+  const criadas: Partida[] = [];
+  let contador = contadorInicial;
+
+  for (let i = 0; i < nomesTimes.length; i++) {
+    for (let j = i + 1; j < nomesTimes.length; j++) {
+      criadas.push({
+        id: baseId + contador++,
+        timeA: nomesTimes[i],
+        timeB: nomesTimes[j],
+        modo,
+        ...(grupo ? { grupo } : {}),
+        ...(fase ? { fase } : {}),
+        placarA: "",
+        placarB: "",
+        finalizada: false,
+      });
+    }
+  }
+
+  return { partidas: criadas, proximoContador: contador };
+}
+
+function gerarConfrontosEliminatorios(
+  participantes: string[],
+  nomeFase: string,
+  modo: ModoTorneio,
+  baseId: number,
+  contadorInicial: number,
+): { partidasFase: Partida[]; proximoContador: number } {
+  const partidasFase: Partida[] = [];
+  let contador = contadorInicial;
+
+  for (let i = 0; i + 1 < participantes.length; i += 2) {
+    partidasFase.push({
+      id: baseId + contador++,
+      timeA: participantes[i],
+      timeB: participantes[i + 1],
+      modo,
+      fase: nomeFase,
+      placarA: "",
+      placarB: "",
+      finalizada: false,
+    });
+  }
+
+  return { partidasFase, proximoContador: contador };
+}
+
+function Sorteador() {
+  const [times, setTimes] = useState<Time[]>([]);
+  const [modoTorneio, setModoTorneio] = useState<ModoTorneio>("liga");
+  const [partidas, setPartidas] = useState<Partida[]>([]);
+  const [nomeJogador, setNomeJogador] = useState("");
+  const [posicaoJogador, setPosicaoJogador] = useState<PosicaoJogador | "">("");
+  const [numeroJogador, setNumeroJogador] = useState<number | "">("");
+  const [nomeTime, setNomeTime] = useState("");
+  const [timeJogador, setTimeJogador] = useState<number | "">("");
+  const [aviso, setAviso] = useState<string | null>(null);
+
+  const timeSelecionado = times.find((t) => t.id === timeJogador);
+  const vagasRestantes = timeSelecionado
+    ? Math.max(0, LIMITE_JOGADORES - timeSelecionado.jogadores.length)
+    : LIMITE_JOGADORES;
+
+  const partidasGrupos = partidas.filter((p) => p.fase === "grupos");
+  const partidasLiga = partidas.filter((p) => p.modo === "liga");
+  const partidasEliminatorias = partidas.filter(
+    (p) => p.fase && p.fase !== "grupos",
+  );
+
+  const fasesEliminatoriasOrdenadas = ordenarFases(
+    Array.from(
+      new Set(
+        partidasEliminatorias
+          .map((p) => p.fase)
+          .filter((f): f is string => Boolean(f)),
+      ),
+    ),
+  );
+
+  const partidaFinal = partidas.find((p) => p.fase === "final");
+
+  const partidasGrupoA = partidas.filter(
+    (p) => p.modo === "grupos-mata-mata" && p.grupo === "A",
+  );
+  const partidasGrupoB = partidas.filter(
+    (p) => p.modo === "grupos-mata-mata" && p.grupo === "B",
+  );
+
+  const timesGrupoA = Array.from(
+    new Set(partidasGrupoA.flatMap((j) => [j.timeA, j.timeB])),
+  );
+  const timesGrupoB = Array.from(
+    new Set(partidasGrupoB.flatMap((j) => [j.timeA, j.timeB])),
+  );
+
+  const classificacaoGrupoA = calcularClassificacao(
+    timesGrupoA,
+    partidasGrupoA,
+  );
+  const classificacaoGrupoB = calcularClassificacao(
+    timesGrupoB,
+    partidasGrupoB,
+  );
+
+  function handleAdicionarTime() {
+    setAviso(null);
+    if (!nomeTime.trim()) {
+      setAviso("Por favor, insira o nome do time.");
+      return;
+    }
+
+    setTimes((prev) => [
+      ...prev,
+      { id: Date.now(), nome: nomeTime.trim(), jogadores: [] },
+    ]);
+    setNomeTime("");
+  }
+
+  function handleAdicionarJogador() {
+    setAviso(null);
+    if (timeJogador === "" || !timeSelecionado) {
+      setAviso("Por favor, selecione o time do jogador.");
+      return;
+    }
+
+    if (timeSelecionado.jogadores.length >= LIMITE_JOGADORES) {
+      setAviso("Limite de jogadores atingido neste time!");
+      return;
+    }
+
+    if (!nomeJogador.trim() || !posicaoJogador) {
+      setAviso("Por favor, insira o nome do jogador e selecione a posição.");
+      return;
+    }
+
+    const numeroFinal = typeof numeroJogador === "number" ? numeroJogador : 0;
+    if (numeroFinal <= 0) {
+      setAviso("Por favor, informe um número de camisa maior que zero.");
+      return;
+    }
+
+    if (timeSelecionado.jogadores.some((j) => j.numero === numeroFinal)) {
+      setAviso(
+        `O número ${numeroFinal} já está sendo usado no time ${timeSelecionado.nome}.`,
+      );
+      return;
+    }
+
+    const novoJogador: Jogador = {
+      id: Date.now(),
+      nome: nomeJogador.trim(),
+      posicao: posicaoJogador,
+      numero: numeroFinal,
+    };
+
+    setTimes((prev) =>
+      prev.map((time) =>
+        time.id === timeJogador
+          ? { ...time, jogadores: [...time.jogadores, novoJogador] }
+          : time,
+      ),
+    );
+
+    setNomeJogador("");
+    setPosicaoJogador("");
+    setNumeroJogador("");
+  }
+
+  function handleSortear() {
+    setAviso(null);
+    const minimoNecessario = MINIMO_TIMES[modoTorneio];
+
+    if (times.length < minimoNecessario) {
+      setAviso(
+        `Para o modo selecionado, cadastre pelo menos ${minimoNecessario} times. (Atuais: ${times.length})`,
+      );
+      return;
+    }
+
+    const minimoJogadores = MINIMO_JOGADORES_POR_TIME[modoTorneio];
+    const timesInsuficientes = times.filter(
+      (time) => time.jogadores.length < minimoJogadores,
+    );
+
+    if (timesInsuficientes.length > 0) {
+      setAviso(
+        `Os seguintes times não possuem jogadores suficientes para o modo selecionado (${minimoJogadores} jogadores): ${timesInsuficientes
+          .map((t) => t.nome)
+          .join(", ")}`,
+      );
+      return;
+    }
+
+    const embaralhados = [...times].sort(() => Math.random() - 0.5);
+    const baseId = Date.now();
+    let contadorId = 1;
+
+    if (modoTorneio === "liga") {
+      const { partidas: jogosLiga } = gerarConfrontosTodosContraTodos(
+        embaralhados.map((t) => t.nome),
+        modoTorneio,
+        baseId,
+        contadorId,
+      );
+      setPartidas(jogosLiga);
+      return;
+    }
+
+    if (modoTorneio === "mata-mata") {
+      const { partidasFase } = gerarConfrontosEliminatorios(
+        embaralhados.map((t) => t.nome),
+        "fase1",
+        modoTorneio,
+        baseId,
+        contadorId,
+      );
+      setPartidas(partidasFase);
+      return;
+    }
+
+    const capacidadeMaximaGrupos = MAXIMO_TIMES_POR_GRUPO * 2;
+    const selecionados = embaralhados.slice(0, capacidadeMaximaGrupos);
+    const excedentes = embaralhados.slice(capacidadeMaximaGrupos);
+
+    if (excedentes.length > 0) {
+      setAviso(
+        `Limite máximo de ${MAXIMO_TIMES_POR_GRUPO} times por grupo atingido. Times fora dos grupos: ${excedentes
+          .map((t) => t.nome)
+          .join(", ")}`,
+      );
+    }
+
+    const metade = Math.min(
+      MAXIMO_TIMES_POR_GRUPO,
+      Math.ceil(selecionados.length / 2),
+    );
+    const grupos = [
+      selecionados.slice(0, metade),
+      selecionados.slice(metade, metade + MAXIMO_TIMES_POR_GRUPO),
+    ];
+
+    const geradas: Partida[] = [];
+    grupos.forEach((grupo, idx) => {
+      const letraGrupo = idx === 0 ? "A" : "B";
+      const res = gerarConfrontosTodosContraTodos(
+        grupo.map((t) => t.nome),
+        modoTorneio,
+        baseId,
+        contadorId,
+        letraGrupo,
+        "grupos",
+      );
+      geradas.push(...res.partidas);
+      contadorId = res.proximoContador;
+    });
+
+    setPartidas(geradas);
+  }
+
+  function handleAtualizarPlacar(
+    idPartida: number,
+    lado: "placarA" | "placarB",
+    valor: number | "",
+  ) {
+    setPartidas((prev) =>
+      prev.map((partida) => {
+        if (partida.id !== idPartida) return partida;
+        const atualizado = { ...partida, [lado]: valor };
+        const temA = typeof atualizado.placarA === "number";
+        const temB = typeof atualizado.placarB === "number";
+        return {
+          ...atualizado,
+          finalizada: temA && temB && atualizado.placarA !== atualizado.placarB,
+        };
+      }),
+    );
+  }
+
+  function avancarFaseDeLista(
+    jogosFaseAtual: Partida[],
+    nomeProximaFase: string,
+  ) {
+    const vencedores: string[] = [];
+    for (const jogo of jogosFaseAtual) {
+      const vencedor = obterVencedor(jogo);
+      if (!vencedor) {
+        setAviso(
+          "Preencha os placares válidos (sem empate) de todas as partidas da fase atual.",
+        );
+        return;
+      }
+      vencedores.push(vencedor);
+    }
+
+    if (vencedores.length < 2) {
+      setAviso("O torneio já possui um vencedor definido.");
+      return;
+    }
+
+    const { partidasFase } = gerarConfrontosEliminatorios(
+      vencedores,
+      nomeProximaFase,
+      modoTorneio,
+      Date.now(),
+      1,
+    );
+
+    if (partidasFase.length > 0) {
+      setPartidas((prev) => [...prev, ...partidasFase]);
+    }
+  }
+
+  function criarFaseMataMata() {
+    setAviso(null);
+
+    if (modoTorneio === "grupos-mata-mata") {
+      const jogosGrupos = partidas.filter((p) => p.fase === "grupos");
+      const todosGruposFinalizados =
+        jogosGrupos.length > 0 &&
+        jogosGrupos.every((p) => obterVencedor(p) !== null);
+
+      const eliminatoriasExistentes = partidas.filter(
+        (p) => p.fase && p.fase !== "grupos",
+      );
+
+      if (todosGruposFinalizados && eliminatoriasExistentes.length === 0) {
+        const classificados: string[] = [];
+        const maxClassificadosPorGrupo = Math.min(
+          classificacaoGrupoA.length,
+          classificacaoGrupoB.length,
+        );
+
+        for (let i = 0; i < maxClassificadosPorGrupo; i++) {
+          if (classificacaoGrupoA[i])
+            classificados.push(classificacaoGrupoA[i].time);
+          if (classificacaoGrupoB[i])
+            classificados.push(classificacaoGrupoB[i].time);
+        }
+
+        const nomeFaseInicial = classificados.length === 2 ? "final" : "fase1";
+        const { partidasFase } = gerarConfrontosEliminatorios(
+          classificados,
+          nomeFaseInicial,
+          modoTorneio,
+          Date.now(),
+          1,
+        );
+
+        if (partidasFase.length > 0) {
+          setPartidas((prev) => [...prev, ...partidasFase]);
+        }
+        return;
+      }
+
+      if (eliminatoriasExistentes.length > 0) {
+        const ultimaFaseNome =
+          eliminatoriasExistentes[eliminatoriasExistentes.length - 1].fase;
+
+        if (!ultimaFaseNome || ultimaFaseNome === "final") {
+          setAviso("A fase final já foi gerada.");
+          return;
+        }
+
+        const jogosUltimaFase = eliminatoriasExistentes.filter(
+          (p) => p.fase === ultimaFaseNome,
+        );
+        const proximoNumero = obterNumeroProximaFase(partidas);
+        const proximaFaseNome =
+          jogosUltimaFase.length === 1 ? "final" : `fase${proximoNumero}`;
+
+        avancarFaseDeLista(jogosUltimaFase, proximaFaseNome);
+        return;
+      }
+
+      setAviso(
+        "Finalize todos os jogos da fase de grupos (sem empates) antes de iniciar a fase eliminatória.",
+      );
+      return;
+    }
+
+    if (modoTorneio === "mata-mata") {
+      if (partidas.length === 0) {
+        setAviso("Sorteie as partidas primeiro.");
+        return;
+      }
+
+      const ultimaFaseNome = partidas[partidas.length - 1].fase;
+      if (ultimaFaseNome === "final") {
+        setAviso("A fase final já foi gerada.");
+        return;
+      }
+
+      const jogosUltimaFase = ultimaFaseNome
+        ? partidas.filter((p) => p.fase === ultimaFaseNome)
+        : partidas;
+      const proximoNumero = obterNumeroProximaFase(partidas);
+      const proximaFaseNome =
+        jogosUltimaFase.length === 1 ? "final" : `fase${proximoNumero}`;
+
+      avancarFaseDeLista(jogosUltimaFase, proximaFaseNome);
+    }
+  }
+
+  function renderTabelaPartidas(lista: Partida[], mostrarGrupo: boolean) {
+    return (
+      <table className="tabela-time">
+        <thead>
+          <tr>
+            <th>Jogo</th>
+            <th>Time A</th>
+            <th>Placar</th>
+            <th>Time B</th>
+            {mostrarGrupo && <th>Grupo</th>}
+            <th>Modo</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lista.map((partida, index) => (
+            <tr key={partida.id}>
+              <td>{index + 1}</td>
+              <td>{partida.timeA}</td>
+              <td>
+                <input
+                  type="number"
+                  min={0}
+                  value={partida.placarA ?? ""}
+                  onChange={(e) =>
+                    handleAtualizarPlacar(
+                      partida.id,
+                      "placarA",
+                      e.target.value === "" ? "" : Number(e.target.value),
+                    )
+                  }
+                />
+                {" x "}
+                <input
+                  type="number"
+                  min={0}
+                  value={partida.placarB ?? ""}
+                  onChange={(e) =>
+                    handleAtualizarPlacar(
+                      partida.id,
+                      "placarB",
+                      e.target.value === "" ? "" : Number(e.target.value),
+                    )
+                  }
+                />
+              </td>
+              <td>{partida.timeB}</td>
+              {mostrarGrupo && <td>{partida.grupo ?? "-"}</td>}
+              <td>{partida.modo}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  function renderTabelaClassificacao(
+    titulo: string,
+    linhas: LinhaClassificacao[],
+  ) {
+    return (
+      <section className="time-card">
+        <h2 className="time-titulo">{titulo}</h2>
+        <table className="tabela-time">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Time</th>
+              <th>J</th>
+              <th>V</th>
+              <th>D</th>
+              <th>Pts</th>
+              <th>Pró</th>
+              <th>Contra</th>
+              <th>Saldo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {linhas.map((linha, idx) => (
+              <tr key={linha.time}>
+                <td>{idx + 1}</td>
+                <td>{linha.time}</td>
+                <td>{linha.jogos}</td>
+                <td>{linha.vitorias}</td>
+                <td>{linha.derrotas}</td>
+                <td>{linha.pontos}</td>
+                <td>{linha.pro}</td>
+                <td>{linha.contra}</td>
+                <td>{linha.saldo}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    );
+  }
+
+  const campeao = partidaFinal ? obterVencedor(partidaFinal) : null;
+
+  return (
+    <div className="sorteador-page">
+      <h1>Sorteador</h1>
+
+      {aviso && (
+        <p className="aviso-sorteador" role="status">
+          {aviso}
+        </p>
+      )}
+
+      <section className="time-card regras-modos">
+        <h2 className="time-titulo">Como funcionam os modos de torneio</h2>
+        <ul>
+          <li>
+            <strong>Fase de Grupos + Mata-Mata:</strong> cada grupo terá até 4
+            times, e na fase eliminatória haverá as fases até sobrar 2 times.
+          </li>
+          <li>
+            <strong>Mata-Mata:</strong> jogos eliminatórios até sobrar 2 times.
+          </li>
+          <li>
+            <strong>Liga:</strong> todos contra todos; quando acabar os jogos,
+            haverá um campeão.
+          </li>
+        </ul>
+      </section>
+
+      <fieldset className="sorteador-fieldset">
+        <div className="form-row">
+          <input
+            className="input-time"
+            type="text"
+            placeholder="Nome do time"
+            value={nomeTime}
+            onChange={(e) => setNomeTime(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn-primario"
+            onClick={handleAdicionarTime}
+          >
+            Adicionar time
+          </button>
+        </div>
+
+        <p className="vagas-info">
+          Limite de jogadores por time: {LIMITE_JOGADORES} (6 em quadra e 8 no
+          banco, incluindo o líbero) — Vagas restantes no time selecionado:{" "}
+          {vagasRestantes}
+        </p>
+
+        <div className="form-row">
+          <input
+            className="input-jogador"
+            type="text"
+            placeholder="Nome do jogador"
+            value={nomeJogador}
+            onChange={(e) => setNomeJogador(e.target.value)}
+          />
+          <input
+            className="input-numero"
+            type="number"
+            min={1}
+            placeholder="Número"
+            value={numeroJogador}
+            onChange={(e) =>
+              setNumeroJogador(
+                e.target.value === "" ? "" : Number(e.target.value),
+              )
+            }
+          />
+          <select
+            className="select-posicao"
+            value={posicaoJogador}
+            onChange={(e) =>
+              setPosicaoJogador(e.target.value as PosicaoJogador | "")
+            }
+          >
+            <option value="">Selecione a posição</option>
+            {POSICOES.map((posicao) => (
+              <option key={posicao} value={posicao}>
+                {posicao}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select-time"
+            value={timeJogador}
+            onChange={(e) =>
+              setTimeJogador(
+                e.target.value === "" ? "" : Number(e.target.value),
+              )
+            }
+          >
+            <option value="">Informe o time do jogador</option>
+            {times.map((time) => (
+              <option key={time.id} value={time.id}>
+                {time.nome}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="btn-primario"
+            onClick={handleAdicionarJogador}
+          >
+            Adicionar jogador
+          </button>
+        </div>
+      </fieldset>
+
+      <div className="times-lista">
+        {times.map((time) => (
+          <section key={time.id} className="time-card">
+            <h2 className="time-titulo">{time.nome}</h2>
+            <table className="tabela-time">
+              <thead>
+                <tr>
+                  <th>Nome do jogador</th>
+                  <th>Posição</th>
+                  <th>Número</th>
+                </tr>
+              </thead>
+              <tbody>
+                {time.jogadores.map((jogador) => (
+                  <tr key={jogador.id}>
+                    <td>{jogador.nome}</td>
+                    <td>{jogador.posicao}</td>
+                    <td>{jogador.numero}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        ))}
+      </div>
+
+      <select
+        value={modoTorneio}
+        onChange={(e) => setModoTorneio(e.target.value as ModoTorneio)}
+      >
+        <option value="liga">Liga</option>
+        <option value="grupos-mata-mata">Grupos + Mata-mata</option>
+        <option value="mata-mata">Só Mata-mata</option>
+      </select>
+
+      {partidasLiga.length > 0 && (
+        <section className="time-card tabela-jogos">
+          <h2 className="time-titulo">Jogos - Liga</h2>
+          {renderTabelaPartidas(partidasLiga, false)}
+        </section>
+      )}
+
+      {partidasGrupos.length > 0 && (
+        <section className="time-card tabela-jogos">
+          <h2 className="time-titulo">Jogos - Fase de Grupos</h2>
+          {renderTabelaPartidas(partidasGrupos, true)}
+        </section>
+      )}
+
+      {partidasGrupoA.length > 0 &&
+        renderTabelaClassificacao(
+          "Classificação - Grupo A",
+          classificacaoGrupoA,
+        )}
+
+      {partidasGrupoB.length > 0 &&
+        renderTabelaClassificacao(
+          "Classificação - Grupo B",
+          classificacaoGrupoB,
+        )}
+
+      {fasesEliminatoriasOrdenadas.map((faseNome) => {
+        const jogosDaFase = partidasEliminatorias.filter(
+          (p) => p.fase === faseNome,
+        );
+        return (
+          <section key={faseNome} className="time-card tabela-jogos">
+            <h2 className="time-titulo">
+              Mata-Mata — {formatarTituloFase(faseNome)}
+            </h2>
+            {renderTabelaPartidas(jogosDaFase, false)}
+          </section>
+        );
+      })}
+
+      {campeao && (
+        <section className="time-card">
+          <h2 className="time-titulo">Campeão</h2>
+          <p>{campeao}</p>
+        </section>
+      )}
+
+      <button type="button" onClick={handleSortear}>
+        Sortear
+      </button>
+
+      {(modoTorneio === "mata-mata" || modoTorneio === "grupos-mata-mata") &&
+        partidas.length > 0 && (
+          <button type="button" onClick={criarFaseMataMata}>
+            Gerar próxima fase eliminatória
+          </button>
+        )}
+    </div>
+  );
+}
+
+export default Sorteador;
