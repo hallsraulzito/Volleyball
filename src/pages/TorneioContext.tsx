@@ -40,6 +40,7 @@ export interface Partida {
   placarA?: number | "";
   placarB?: number | "";
   finalizada?: boolean;
+  tieBreak?: boolean;
 }
 
 export interface SnapshotPlacar {

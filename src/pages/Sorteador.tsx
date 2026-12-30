@@ -20,9 +20,18 @@ interface LinhaClassificacao {
   saldo: number;
 }
 
+interface ResultadoEliminatoria {
+  partidasFase: Partida[];
+  proximoContador: number;
+  equipeComFolga: string | null;
+}
+
 const LIMITE_JOGADORES = 14;
 const MAXIMO_TIMES_POR_GRUPO = 4;
-const PONTOS_POR_VITORIA = 3;
+const PONTOS_VITORIA_NORMAL = 3;
+const PONTOS_VITORIA_TIEBREAK = 2;
+const PONTOS_DERROTA_TIEBREAK = 1;
+const QUANTIDADE_CLASSIFICADOS_POR_GRUPO = 2;
 
 const POSICOES: PosicaoJogador[] = [
   "Levantador",
@@ -43,6 +52,103 @@ const MINIMO_JOGADORES_POR_TIME: Record<ModoTorneio, number> = {
   "grupos-mata-mata": 6,
   "mata-mata": 6,
 };
+
+function ehJogoTieBreak(jogo: Partida): boolean {
+  if (typeof jogo.tieBreak === "boolean") {
+    return jogo.tieBreak;
+  }
+  if (typeof jogo.placarA !== "number" || typeof jogo.placarB !== "number") {
+    return false;
+  }
+  const diferenca = Math.abs(jogo.placarA - jogo.placarB);
+  const maiorPlacar = Math.max(jogo.placarA, jogo.placarB);
+  return maiorPlacar >= 15 && diferenca <= 2;
+}
+
+function obterVencedor(partida: Partida): string | null {
+  if (
+    typeof partida.placarA !== "number" ||
+    typeof partida.placarB !== "number" ||
+    partida.placarA === partida.placarB
+  ) {
+    return null;
+  }
+  return partida.placarA > partida.placarB ? partida.timeA : partida.timeB;
+}
+
+function compararConfrontoDireto(
+  timeA: string,
+  timeB: string,
+  jogos: Partida[],
+): number {
+  let vitoriasA = 0;
+  let vitoriasB = 0;
+  let pontosA = 0;
+  let pontosB = 0;
+  let saldoA = 0;
+  let saldoB = 0;
+  let proA = 0;
+  let proB = 0;
+
+  for (const jogo of jogos) {
+    if (typeof jogo.placarA !== "number" || typeof jogo.placarB !== "number") {
+      continue;
+    }
+    if (jogo.placarA === jogo.placarB) {
+      continue;
+    }
+
+    const ehConfrontoEntreEles =
+      (jogo.timeA === timeA && jogo.timeB === timeB) ||
+      (jogo.timeA === timeB && jogo.timeB === timeA);
+
+    if (!ehConfrontoEntreEles) continue;
+
+    const tieBreak = ehJogoTieBreak(jogo);
+    const ptsVencedor = tieBreak
+      ? PONTOS_VITORIA_TIEBREAK
+      : PONTOS_VITORIA_NORMAL;
+    const ptsPerdedor = tieBreak ? PONTOS_DERROTA_TIEBREAK : 0;
+
+    if (jogo.timeA === timeA && jogo.timeB === timeB) {
+      proA += jogo.placarA;
+      proB += jogo.placarB;
+      saldoA += jogo.placarA - jogo.placarB;
+      saldoB += jogo.placarB - jogo.placarA;
+
+      if (jogo.placarA > jogo.placarB) {
+        vitoriasA += 1;
+        pontosA += ptsVencedor;
+        pontosB += ptsPerdedor;
+      } else {
+        vitoriasB += 1;
+        pontosB += ptsVencedor;
+        pontosA += ptsPerdedor;
+      }
+    } else {
+      proA += jogo.placarB;
+      proB += jogo.placarA;
+      saldoA += jogo.placarB - jogo.placarA;
+      saldoB += jogo.placarA - jogo.placarB;
+
+      if (jogo.placarB > jogo.placarA) {
+        vitoriasA += 1;
+        pontosA += ptsVencedor;
+        pontosB += ptsPerdedor;
+      } else {
+        vitoriasB += 1;
+        pontosB += ptsVencedor;
+        pontosA += ptsPerdedor;
+      }
+    }
+  }
+
+  if (vitoriasB !== vitoriasA) return vitoriasB - vitoriasA;
+  if (pontosB !== pontosA) return pontosB - pontosA;
+  if (saldoB !== saldoA) return saldoB - saldoA;
+  if (proB !== proA) return proB - proA;
+  return timeA.localeCompare(timeB);
+}
 
 function calcularClassificacao(
   nomesTimes: string[],
@@ -86,14 +192,22 @@ function calcularClassificacao(
     rowB.contra += jogo.placarA;
     rowB.saldo = rowB.pro - rowB.contra;
 
+    const tieBreak = ehJogoTieBreak(jogo);
+    const ptsVencedor = tieBreak
+      ? PONTOS_VITORIA_TIEBREAK
+      : PONTOS_VITORIA_NORMAL;
+    const ptsPerdedor = tieBreak ? PONTOS_DERROTA_TIEBREAK : 0;
+
     if (jogo.placarA > jogo.placarB) {
       rowA.vitorias += 1;
-      rowA.pontos += PONTOS_POR_VITORIA;
+      rowA.pontos += ptsVencedor;
       rowB.derrotas += 1;
+      rowB.pontos += ptsPerdedor;
     } else {
       rowB.vitorias += 1;
-      rowB.pontos += PONTOS_POR_VITORIA;
+      rowB.pontos += ptsVencedor;
       rowA.derrotas += 1;
+      rowA.pontos += ptsPerdedor;
     }
   }
 
@@ -102,7 +216,8 @@ function calcularClassificacao(
       if (b.pontos !== a.pontos) return b.pontos - a.pontos;
       if (b.vitorias !== a.vitorias) return b.vitorias - a.vitorias;
       if (b.saldo !== a.saldo) return b.saldo - a.saldo;
-      return b.pro - a.pro;
+      if (b.pro !== a.pro) return b.pro - a.pro;
+      return compararConfrontoDireto(a.time, b.time, jogos);
     },
   );
 }
@@ -125,17 +240,6 @@ function ordenarFases(fases: string[]): string[] {
   });
 }
 
-function obterVencedor(partida: Partida): string | null {
-  if (
-    typeof partida.placarA !== "number" ||
-    typeof partida.placarB !== "number" ||
-    partida.placarA === partida.placarB
-  ) {
-    return null;
-  }
-  return partida.placarA > partida.placarB ? partida.timeA : partida.timeB;
-}
-
 function obterNumeroProximaFase(partidasAtuais: Partida[]): number {
   const fasesNumericas = partidasAtuais
     .map((p: Partida) => p.fase)
@@ -146,6 +250,38 @@ function obterNumeroProximaFase(partidasAtuais: Partida[]): number {
     .filter((n: number) => !Number.isNaN(n));
 
   return fasesNumericas.length === 0 ? 1 : Math.max(...fasesNumericas) + 1;
+}
+
+function obterClassificadosGrupo(
+  linhas: LinhaClassificacao[],
+  quantidade = QUANTIDADE_CLASSIFICADOS_POR_GRUPO,
+): string[] {
+  return linhas
+    .slice(0, quantidade)
+    .map((linha: LinhaClassificacao) => linha.time);
+}
+
+function montarCruzamentoGrupos(
+  topGrupoA: string[],
+  topGrupoB: string[],
+): string[] {
+  const confrontosOrdenados: string[] = [];
+
+  if (topGrupoA[0] && topGrupoB[1]) {
+    confrontosOrdenados.push(topGrupoA[0], topGrupoB[1]);
+  }
+
+  if (topGrupoB[0] && topGrupoA[1]) {
+    confrontosOrdenados.push(topGrupoB[0], topGrupoA[1]);
+  }
+
+  for (const time of [...topGrupoA, ...topGrupoB]) {
+    if (!confrontosOrdenados.includes(time)) {
+      confrontosOrdenados.push(time);
+    }
+  }
+
+  return confrontosOrdenados;
 }
 
 function gerarConfrontosTodosContraTodos(
@@ -184,15 +320,24 @@ function gerarConfrontosEliminatorios(
   modo: ModoTorneio,
   baseId: number,
   contadorInicial: number,
-): { partidasFase: Partida[]; proximoContador: number } {
+): ResultadoEliminatoria {
+  let listaConfrontos = [...participantes];
+  let equipeComFolga: string | null = null;
+
+  if (participantes.length % 2 !== 0) {
+    const timeFolga = Math.floor(Math.random() * participantes.length);
+    equipeComFolga = participantes[timeFolga];
+    listaConfrontos = participantes.filter((_, idx) => idx !== timeFolga);
+  }
+
   const partidasFase: Partida[] = [];
   let contador = contadorInicial;
 
-  for (let i = 0; i + 1 < participantes.length; i += 2) {
+  for (let i = 0; i + 1 < listaConfrontos.length; i += 2) {
     partidasFase.push({
       id: baseId + contador++,
-      timeA: participantes[i],
-      timeB: participantes[i + 1],
+      timeA: listaConfrontos[i],
+      timeB: listaConfrontos[i + 1],
       modo,
       fase: nomeFase,
       placarA: "",
@@ -201,7 +346,7 @@ function gerarConfrontosEliminatorios(
     });
   }
 
-  return { partidasFase, proximoContador: contador };
+  return { partidasFase, proximoContador: contador, equipeComFolga };
 }
 
 function Sorteador() {
@@ -213,32 +358,71 @@ function Sorteador() {
   const [numeroJogador, setNumeroJogador] = useState<number | "">("");
   const [nomeTime, setNomeTime] = useState("");
   const [timeJogador, setTimeJogador] = useState<number | "">("");
+  const [folgasPorFase, setFolgasPorFase] = useState<Record<string, string>>(
+    {},
+  );
+
+  const [editandoTimeId, setEditandoTimeId] = useState<number | null>(null);
+  const [novoNomeTimeEditado, setNovoNomeTimeEditado] = useState("");
+
+  const [editandoJogadorChave, setEditandoJogadorChave] = useState<{
+    timeId: number;
+    jogadorId: number;
+  } | null>(null);
+  const [nomeJogadorEditado, setNomeJogadorEditado] = useState("");
+  const [posicaoJogadorEditada, setPosicaoJogadorEditada] = useState<
+    PosicaoJogador | ""
+  >("");
+  const [numeroJogadorEditado, setNumeroJogadorEditado] = useState<number | "">(
+    "",
+  );
+  const [timeDestinoEdicaoId, setTimeDestinoEdicaoId] = useState<number | "">(
+    "",
+  );
 
   const setAviso = (novoAviso: string | null) => {
-    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
-      ...prev,
-      aviso: novoAviso,
-    }));
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: novoAviso,
+      }),
+    );
   };
 
   const setModoTorneio = (novoModo: ModoTorneio) => {
-    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
-      ...prev,
-      modoTorneio: novoModo,
-    }));
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        modoTorneio: novoModo,
+      }),
+    );
   };
 
   const setPartidas = (
     atualizador: Partida[] | ((prev: Partida[]) => Partida[]),
   ) => {
-    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
-      ...prev,
-      partidas:
-        typeof atualizador === "function"
-          ? atualizador(prev.partidas)
-          : atualizador,
-    }));
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        partidas:
+          typeof atualizador === "function"
+            ? atualizador(prev.partidas)
+            : atualizador,
+      }),
+    );
   };
+
+  function registrarFolgaDaFase(nomeFase: string, equipe: string | null) {
+    setFolgasPorFase((prev) => {
+      const atualizado = { ...prev };
+      if (equipe) {
+        atualizado[nomeFase] = equipe;
+      } else {
+        delete atualizado[nomeFase];
+      }
+      return atualizado;
+    });
+  }
 
   const timeSelecionado = times.find((t: Time) => t.id === timeJogador);
   const vagasRestantes = timeSelecionado
@@ -247,8 +431,8 @@ function Sorteador() {
 
   const partidasGrupos = partidas.filter((p: Partida) => p.fase === "grupos");
   const partidasLiga = partidas.filter((p: Partida) => p.modo === "liga");
-  const partidasEliminatorias = partidas.filter(
-    (p: Partida) => Boolean(p.fase && p.fase !== "grupos"),
+  const partidasEliminatorias = partidas.filter((p: Partida) =>
+    Boolean(p.fase && p.fase !== "grupos"),
   );
 
   const fasesEliminatoriasOrdenadas = ordenarFases(
@@ -286,6 +470,282 @@ function Sorteador() {
     partidasGrupoB,
   );
 
+  const timesLiga = Array.from(
+    new Set(partidasLiga.flatMap((j: Partida) => [j.timeA, j.timeB])),
+  );
+  const classificacaoLiga = calcularClassificacao(timesLiga, partidasLiga);
+
+  function excluirTimePorId(idTime: number) {
+    const alvo = times.find((t: Time) => t.id === idTime);
+    if (!alvo) return;
+
+    setFolgasPorFase((prev) => {
+      const atualizado: Record<string, string> = {};
+      for (const [fase, equipe] of Object.entries(prev)) {
+        if (equipe !== alvo.nome) {
+          atualizado[fase] = equipe;
+        }
+      }
+      return atualizado;
+    });
+
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        times: prev.times.filter((t: Time) => t.id !== idTime),
+        partidas: prev.partidas.filter(
+          (p: Partida) => p.timeA !== alvo.nome && p.timeB !== alvo.nome,
+        ),
+      }),
+    );
+
+    if (timeJogador === idTime) {
+      setTimeJogador("");
+    }
+    if (editandoTimeId === idTime) {
+      setEditandoTimeId(null);
+      setNovoNomeTimeEditado("");
+    }
+    if (editandoJogadorChave?.timeId === idTime) {
+      setEditandoJogadorChave(null);
+      setTimeDestinoEdicaoId("");
+    }
+  }
+
+  function handleExcluirTimeSelecionado() {
+    setAviso(null);
+    if (timeJogador === "" || !timeSelecionado) {
+      setAviso("Selecione um time no campo de jogador para excluir.");
+      return;
+    }
+    excluirTimePorId(timeSelecionado.id);
+  }
+
+  function iniciarEdicaoTime(time: Time) {
+    setAviso(null);
+    setEditandoTimeId(time.id);
+    setNovoNomeTimeEditado(time.nome);
+  }
+
+  function cancelarEdicaoTime() {
+    setEditandoTimeId(null);
+    setNovoNomeTimeEditado("");
+  }
+
+  function salvarEdicaoTime(idTime: number) {
+    setAviso(null);
+    const nomeLimpo = novoNomeTimeEditado.trim();
+    if (!nomeLimpo) {
+      setAviso("Por favor, insira um nome válido para o time.");
+      return;
+    }
+
+    const timeAtual = times.find((t: Time) => t.id === idTime);
+    if (!timeAtual) return;
+
+    const nomeAntigo = timeAtual.nome;
+    if (nomeAntigo !== nomeLimpo) {
+      setFolgasPorFase((prev) => {
+        const atualizado: Record<string, string> = {};
+        for (const [fase, equipe] of Object.entries(prev)) {
+          atualizado[fase] = equipe === nomeAntigo ? nomeLimpo : equipe;
+        }
+        return atualizado;
+      });
+    }
+
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        times: prev.times.map((t: Time) =>
+          t.id === idTime ? { ...t, nome: nomeLimpo } : t,
+        ),
+        partidas: prev.partidas.map((p: Partida) => ({
+          ...p,
+          timeA: p.timeA === nomeAntigo ? nomeLimpo : p.timeA,
+          timeB: p.timeB === nomeAntigo ? nomeLimpo : p.timeB,
+        })),
+      }),
+    );
+
+    setEditandoTimeId(null);
+    setNovoNomeTimeEditado("");
+  }
+
+  function excluirJogadorDoTime(idTime: number, idJogador: number) {
+    setAviso(null);
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        times: prev.times.map((t: Time) =>
+          t.id === idTime
+            ? {
+                ...t,
+                jogadores: t.jogadores.filter(
+                  (j: Jogador) => j.id !== idJogador,
+                ),
+              }
+            : t,
+        ),
+      }),
+    );
+
+    if (
+      editandoJogadorChave?.timeId === idTime &&
+      editandoJogadorChave?.jogadorId === idJogador
+    ) {
+      setEditandoJogadorChave(null);
+      setTimeDestinoEdicaoId("");
+    }
+  }
+
+  function iniciarEdicaoJogador(idTime: number, jogador: Jogador) {
+    setAviso(null);
+    setEditandoJogadorChave({ timeId: idTime, jogadorId: jogador.id });
+    setNomeJogadorEditado(jogador.nome);
+    setPosicaoJogadorEditada(jogador.posicao);
+    setNumeroJogadorEditado(jogador.numero);
+    setTimeDestinoEdicaoId(idTime);
+  }
+
+  function cancelarEdicaoJogador() {
+    setEditandoJogadorChave(null);
+    setNomeJogadorEditado("");
+    setPosicaoJogadorEditada("");
+    setNumeroJogadorEditado("");
+    setTimeDestinoEdicaoId("");
+  }
+
+  function salvarEdicaoJogador(idTimeOrigem: number, idJogador: number) {
+    setAviso(null);
+    const timeOrigem = times.find((t: Time) => t.id === idTimeOrigem);
+    const jogadorOriginal = timeOrigem?.jogadores.find(
+      (j: Jogador) => j.id === idJogador,
+    );
+    if (!timeOrigem || !jogadorOriginal) return;
+
+    if (!nomeJogadorEditado.trim() || !posicaoJogadorEditada) {
+      setAviso("Preencha o nome e a posição do jogador.");
+      return;
+    }
+
+    const numeroFinal =
+      typeof numeroJogadorEditado === "number" ? numeroJogadorEditado : 0;
+    if (numeroFinal <= 0) {
+      setAviso("Informe um número de camisa maior que zero.");
+      return;
+    }
+
+    const idDestino =
+      timeDestinoEdicaoId === "" ? idTimeOrigem : timeDestinoEdicaoId;
+    const timeDestino = times.find((t: Time) => t.id === idDestino);
+    if (!timeDestino) {
+      setAviso("Time de destino inválido.");
+      return;
+    }
+
+    if (idDestino === idTimeOrigem) {
+      const numeroEmUsoPorOutro = timeOrigem.jogadores.some(
+        (j: Jogador) => j.id !== idJogador && j.numero === numeroFinal,
+      );
+      if (numeroEmUsoPorOutro) {
+        setAviso(
+          `O número ${numeroFinal} já está sendo usado no time ${timeOrigem.nome}.`,
+        );
+        return;
+      }
+
+      setSorteador(
+        (prev: EstadoSorteador): EstadoSorteador => ({
+          ...prev,
+          aviso: null,
+          times: prev.times.map((t: Time) =>
+            t.id === idTimeOrigem
+              ? {
+                  ...t,
+                  jogadores: t.jogadores.map((j: Jogador) =>
+                    j.id === idJogador
+                      ? {
+                          ...j,
+                          nome: nomeJogadorEditado.trim(),
+                          posicao: posicaoJogadorEditada,
+                          numero: numeroFinal,
+                        }
+                      : j,
+                  ),
+                }
+              : t,
+          ),
+        }),
+      );
+
+      cancelarEdicaoJogador();
+      return;
+    }
+
+    if (timeDestino.jogadores.length >= LIMITE_JOGADORES) {
+      setAviso(
+        `O time ${timeDestino.nome} já atingiu o limite de ${LIMITE_JOGADORES} jogadores.`,
+      );
+      return;
+    }
+
+    const numeroEmUsoNoDestino = timeDestino.jogadores.some(
+      (j: Jogador) => j.numero === numeroFinal,
+    );
+    if (numeroEmUsoNoDestino) {
+      setAviso(
+        `O número ${numeroFinal} já está sendo usado no time ${timeDestino.nome}.`,
+      );
+      return;
+    }
+
+    const jogadorTransferido: Jogador = {
+      ...jogadorOriginal,
+      nome: nomeJogadorEditado.trim(),
+      posicao: posicaoJogadorEditada,
+      numero: numeroFinal,
+    };
+
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: `Jogador ${jogadorTransferido.nome} transferido de ${timeOrigem.nome} para ${timeDestino.nome}.`,
+        times: prev.times.map((t: Time) => {
+          if (t.id === idTimeOrigem) {
+            return {
+              ...t,
+              jogadores: t.jogadores.filter((j: Jogador) => j.id !== idJogador),
+            };
+          }
+          if (t.id === idDestino) {
+            return {
+              ...t,
+              jogadores: [...t.jogadores, jogadorTransferido],
+            };
+          }
+          return t;
+        }),
+      }),
+    );
+
+    cancelarEdicaoJogador();
+  }
+
+  function handleLimparSorteio() {
+    setFolgasPorFase({});
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        partidas: [],
+      }),
+    );
+  }
+
   function handleAdicionarTime() {
     setAviso(null);
     if (!nomeTime.trim()) {
@@ -293,14 +753,16 @@ function Sorteador() {
       return;
     }
 
-    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
-      ...prev,
-      aviso: null,
-      times: [
-        ...prev.times,
-        { id: Date.now(), nome: nomeTime.trim(), jogadores: [] },
-      ],
-    }));
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        times: [
+          ...prev.times,
+          { id: Date.now(), nome: nomeTime.trim(), jogadores: [] },
+        ],
+      }),
+    );
     setNomeTime("");
   }
 
@@ -343,15 +805,17 @@ function Sorteador() {
       numero: numeroFinal,
     };
 
-    setSorteador((prev: EstadoSorteador): EstadoSorteador => ({
-      ...prev,
-      aviso: null,
-      times: prev.times.map((time: Time) =>
-        time.id === timeJogador
-          ? { ...time, jogadores: [...time.jogadores, novoJogador] }
-          : time,
-      ),
-    }));
+    setSorteador(
+      (prev: EstadoSorteador): EstadoSorteador => ({
+        ...prev,
+        aviso: null,
+        times: prev.times.map((time: Time) =>
+          time.id === timeJogador
+            ? { ...time, jogadores: [...time.jogadores, novoJogador] }
+            : time,
+        ),
+      }),
+    );
 
     setNomeJogador("");
     setPosicaoJogador("");
@@ -360,6 +824,7 @@ function Sorteador() {
 
   function handleSortear() {
     setAviso(null);
+    setFolgasPorFase({});
     const minimoNecessario = MINIMO_TIMES[modoTorneio];
 
     if (times.length < minimoNecessario) {
@@ -385,7 +850,7 @@ function Sorteador() {
 
     const embaralhados = [...times].sort(() => Math.random() - 0.5);
     const baseId = Date.now();
-    let contadorId = 1;
+    const contadorId = 1;
 
     if (modoTorneio === "liga") {
       const { partidas: jogosLiga } = gerarConfrontosTodosContraTodos(
@@ -399,13 +864,14 @@ function Sorteador() {
     }
 
     if (modoTorneio === "mata-mata") {
-      const { partidasFase } = gerarConfrontosEliminatorios(
+      const { partidasFase, equipeComFolga } = gerarConfrontosEliminatorios(
         embaralhados.map((t: Time) => t.nome),
         "fase1",
         modoTorneio,
         baseId,
         contadorId,
       );
+      registrarFolgaDaFase("fase1", equipeComFolga);
       setPartidas(partidasFase);
       return;
     }
@@ -432,18 +898,20 @@ function Sorteador() {
     ];
 
     const geradas: Partida[] = [];
+    let proximoContador = contadorId;
+
     grupos.forEach((grupo: Time[], idx: number) => {
       const letraGrupo = idx === 0 ? "A" : "B";
       const res = gerarConfrontosTodosContraTodos(
         grupo.map((t: Time) => t.nome),
         modoTorneio,
         baseId,
-        contadorId,
+        proximoContador,
         letraGrupo,
         "grupos",
       );
       geradas.push(...res.partidas);
-      contadorId = res.proximoContador;
+      proximoContador = res.proximoContador;
     });
 
     setPartidas(geradas);
@@ -468,9 +936,18 @@ function Sorteador() {
     );
   }
 
+  function handleAlternarTieBreak(idPartida: number, marcado: boolean) {
+    setPartidas((prev: Partida[]) =>
+      prev.map((partida: Partida) =>
+        partida.id === idPartida ? { ...partida, tieBreak: marcado } : partida,
+      ),
+    );
+  }
+
   function avancarFaseDeLista(
     jogosFaseAtual: Partida[],
     nomeProximaFase: string,
+    nomeFaseAtual?: string,
   ) {
     const vencedores: string[] = [];
     for (const jogo of jogosFaseAtual) {
@@ -484,18 +961,25 @@ function Sorteador() {
       vencedores.push(vencedor);
     }
 
-    if (vencedores.length < 2) {
+    const folgaFaseAtual = nomeFaseAtual ? folgasPorFase[nomeFaseAtual] : null;
+    const participantesProximaFase = folgaFaseAtual
+      ? [...vencedores, folgaFaseAtual]
+      : vencedores;
+
+    if (participantesProximaFase.length < 2) {
       setAviso("O torneio já possui um vencedor definido.");
       return;
     }
 
-    const { partidasFase } = gerarConfrontosEliminatorios(
-      vencedores,
+    const { partidasFase, equipeComFolga } = gerarConfrontosEliminatorios(
+      participantesProximaFase,
       nomeProximaFase,
       modoTorneio,
       Date.now(),
       1,
     );
+
+    registrarFolgaDaFase(nomeProximaFase, equipeComFolga);
 
     if (partidasFase.length > 0) {
       setPartidas((prev: Partida[]) => [...prev, ...partidasFase]);
@@ -511,32 +995,32 @@ function Sorteador() {
         jogosGrupos.length > 0 &&
         jogosGrupos.every((p: Partida) => obterVencedor(p) !== null);
 
-      const eliminatoriasExistentes = partidas.filter(
-        (p: Partida) => Boolean(p.fase && p.fase !== "grupos"),
+      const eliminatoriasExistentes = partidas.filter((p: Partida) =>
+        Boolean(p.fase && p.fase !== "grupos"),
       );
 
       if (todosGruposFinalizados && eliminatoriasExistentes.length === 0) {
-        const classificados: string[] = [];
-        const maxClassificadosPorGrupo = Math.min(
-          classificacaoGrupoA.length,
-          classificacaoGrupoB.length,
-        );
+        const topA = obterClassificadosGrupo(classificacaoGrupoA);
+        const topB = obterClassificadosGrupo(classificacaoGrupoB);
 
-        for (let i = 0; i < maxClassificadosPorGrupo; i++) {
-          if (classificacaoGrupoA[i])
-            classificados.push(classificacaoGrupoA[i].time);
-          if (classificacaoGrupoB[i])
-            classificados.push(classificacaoGrupoB[i].time);
+        if (topA.length < 2 || topB.length < 2) {
+          setAviso(
+            "É necessário ter ao menos 2 times em cada grupo para avançar os 2 primeiros colocados.",
+          );
+          return;
         }
 
+        const classificados = montarCruzamentoGrupos(topA, topB);
         const nomeFaseInicial = classificados.length === 2 ? "final" : "fase1";
-        const { partidasFase } = gerarConfrontosEliminatorios(
+        const { partidasFase, equipeComFolga } = gerarConfrontosEliminatorios(
           classificados,
           nomeFaseInicial,
           modoTorneio,
           Date.now(),
           1,
         );
+
+        registrarFolgaDaFase(nomeFaseInicial, equipeComFolga);
 
         if (partidasFase.length > 0) {
           setPartidas((prev: Partida[]) => [...prev, ...partidasFase]);
@@ -560,7 +1044,7 @@ function Sorteador() {
         const proximaFaseNome =
           jogosUltimaFase.length === 1 ? "final" : `fase${proximoNumero}`;
 
-        avancarFaseDeLista(jogosUltimaFase, proximaFaseNome);
+        avancarFaseDeLista(jogosUltimaFase, proximaFaseNome, ultimaFaseNome);
         return;
       }
 
@@ -589,7 +1073,11 @@ function Sorteador() {
       const proximaFaseNome =
         jogosUltimaFase.length === 1 ? "final" : `fase${proximoNumero}`;
 
-      avancarFaseDeLista(jogosUltimaFase, proximaFaseNome);
+      avancarFaseDeLista(
+        jogosUltimaFase,
+        proximaFaseNome,
+        ultimaFaseNome ?? undefined,
+      );
     }
   }
 
@@ -602,47 +1090,64 @@ function Sorteador() {
             <th>Time A</th>
             <th>Placar</th>
             <th>Time B</th>
+            <th>Tie-break</th>
             {mostrarGrupo && <th>Grupo</th>}
             <th>Modo</th>
           </tr>
         </thead>
         <tbody>
-          {lista.map((partida: Partida, index: number) => (
-            <tr key={partida.id}>
-              <td>{index + 1}</td>
-              <td>{partida.timeA}</td>
-              <td>
-                <input
-                  type="number"
-                  min={0}
-                  value={partida.placarA ?? ""}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                    handleAtualizarPlacar(
-                      partida.id,
-                      "placarA",
-                      e.target.value === "" ? "" : Number(e.target.value),
-                    )
-                  }
-                />
-                {" x "}
-                <input
-                  type="number"
-                  min={0}
-                  value={partida.placarB ?? ""}
-                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                    handleAtualizarPlacar(
-                      partida.id,
-                      "placarB",
-                      e.target.value === "" ? "" : Number(e.target.value),
-                    )
-                  }
-                />
-              </td>
-              <td>{partida.timeB}</td>
-              {mostrarGrupo && <td>{partida.grupo ?? "-"}</td>}
-              <td>{partida.modo}</td>
-            </tr>
-          ))}
+          {lista.map((partida: Partida, index: number) => {
+            const marcadoTieBreak =
+              typeof partida.tieBreak === "boolean"
+                ? partida.tieBreak
+                : ehJogoTieBreak(partida);
+
+            return (
+              <tr key={partida.id}>
+                <td>{index + 1}</td>
+                <td>{partida.timeA}</td>
+                <td>
+                  <input
+                    type="number"
+                    min={0}
+                    value={partida.placarA ?? ""}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                      handleAtualizarPlacar(
+                        partida.id,
+                        "placarA",
+                        e.target.value === "" ? "" : Number(e.target.value),
+                      )
+                    }
+                  />
+                  {" x "}
+                  <input
+                    type="number"
+                    min={0}
+                    value={partida.placarB ?? ""}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                      handleAtualizarPlacar(
+                        partida.id,
+                        "placarB",
+                        e.target.value === "" ? "" : Number(e.target.value),
+                      )
+                    }
+                  />
+                </td>
+                <td>{partida.timeB}</td>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={marcadoTieBreak}
+                    onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                      handleAlternarTieBreak(partida.id, e.target.checked)
+                    }
+                  />
+                </td>
+                {mostrarGrupo && <td>{partida.grupo ?? "-"}</td>}
+                <td>{partida.modo}</td>
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     );
@@ -689,7 +1194,22 @@ function Sorteador() {
     );
   }
 
-  const campeao = partidaFinal ? obterVencedor(partidaFinal) : null;
+  const ligaEncerrada =
+    modoTorneio === "liga" &&
+    partidasLiga.length > 0 &&
+    partidasLiga.every((p: Partida) => obterVencedor(p) !== null);
+
+  const campeaoLiga =
+    ligaEncerrada && classificacaoLiga.length > 0
+      ? classificacaoLiga[0].time
+      : null;
+
+  const campeao =
+    modoTorneio === "liga"
+      ? campeaoLiga
+      : partidaFinal
+        ? obterVencedor(partidaFinal)
+        : null;
 
   return (
     <div className="sorteador-page">
@@ -706,7 +1226,8 @@ function Sorteador() {
         <ul>
           <li>
             <strong>Fase de Grupos + Mata-Mata:</strong> cada grupo terá até 4
-            times, e na fase eliminatória haverá as fases até sobrar 2 times.
+            times, avançam os 2 primeiros de cada grupo (1º A × 2º B e 1º B × 2º
+            A), e a fase eliminatória segue até sobrar 2 times na final.
           </li>
           <li>
             <strong>Mata-Mata:</strong> jogos eliminatórios até sobrar 2 times.
@@ -804,28 +1325,163 @@ function Sorteador() {
             Adicionar jogador
           </button>
         </div>
+        <button type="button" onClick={handleExcluirTimeSelecionado}>
+          Excluir time
+        </button>
       </fieldset>
 
       <div className="times-lista">
         {times.map((time: Time) => (
           <section key={time.id} className="time-card">
-            <h2 className="time-titulo">{time.nome}</h2>
+            {editandoTimeId === time.id ? (
+              <div className="form-row">
+                <input
+                  type="text"
+                  value={novoNomeTimeEditado}
+                  onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                    setNovoNomeTimeEditado(e.target.value)
+                  }
+                />
+                <button type="button" onClick={() => salvarEdicaoTime(time.id)}>
+                  Salvar time
+                </button>
+                <button type="button" onClick={cancelarEdicaoTime}>
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <>
+                <h2 className="time-titulo">{time.nome}</h2>
+                <button type="button" onClick={() => iniciarEdicaoTime(time)}>
+                  Editar time
+                </button>
+              </>
+            )}
+
             <table className="tabela-time">
               <thead>
                 <tr>
                   <th>Nome do jogador</th>
                   <th>Posição</th>
                   <th>Número</th>
+                  <th>Time</th>
+                  <th>Ações</th>
                 </tr>
               </thead>
               <tbody>
-                {time.jogadores.map((jogador: Jogador) => (
-                  <tr key={jogador.id}>
-                    <td>{jogador.nome}</td>
-                    <td>{jogador.posicao}</td>
-                    <td>{jogador.numero}</td>
-                  </tr>
-                ))}
+                {time.jogadores.map((jogador: Jogador) => {
+                  const estaEditandoJogador =
+                    editandoJogadorChave?.timeId === time.id &&
+                    editandoJogadorChave?.jogadorId === jogador.id;
+
+                  return (
+                    <tr key={jogador.id}>
+                      {estaEditandoJogador ? (
+                        <>
+                          <td>
+                            <input
+                              type="text"
+                              value={nomeJogadorEditado}
+                              onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                                setNomeJogadorEditado(e.target.value)
+                              }
+                            />
+                          </td>
+                          <td>
+                            <select
+                              value={posicaoJogadorEditada}
+                              onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                                setPosicaoJogadorEditada(
+                                  e.target.value as PosicaoJogador | "",
+                                )
+                              }
+                            >
+                              <option value="">Selecione a posição</option>
+                              {POSICOES.map((posicao: PosicaoJogador) => (
+                                <option key={posicao} value={posicao}>
+                                  {posicao}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <input
+                              type="number"
+                              min={1}
+                              value={numeroJogadorEditado}
+                              onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                                setNumeroJogadorEditado(
+                                  e.target.value === ""
+                                    ? ""
+                                    : Number(e.target.value),
+                                )
+                              }
+                            />
+                          </td>
+                          <td>
+                            <select
+                              value={timeDestinoEdicaoId}
+                              onChange={(e: ChangeEvent<HTMLSelectElement>) =>
+                                setTimeDestinoEdicaoId(
+                                  e.target.value === ""
+                                    ? ""
+                                    : Number(e.target.value),
+                                )
+                              }
+                            >
+                              {times.map((t: Time) => (
+                                <option key={t.id} value={t.id}>
+                                  {t.nome}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                salvarEdicaoJogador(time.id, jogador.id)
+                              }
+                            >
+                              Salvar
+                            </button>
+                            <button
+                              type="button"
+                              onClick={cancelarEdicaoJogador}
+                            >
+                              Cancelar
+                            </button>
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td>{jogador.nome}</td>
+                          <td>{jogador.posicao}</td>
+                          <td>{jogador.numero}</td>
+                          <td>{time.nome}</td>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                iniciarEdicaoJogador(time.id, jogador)
+                              }
+                            >
+                              Editar / Transferir
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                excluirJogadorDoTime(time.id, jogador.id)
+                              }
+                            >
+                              Excluir jogador
+                            </button>
+                          </td>
+                        </>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </section>
@@ -850,6 +1506,9 @@ function Sorteador() {
         </section>
       )}
 
+      {partidasLiga.length > 0 &&
+        renderTabelaClassificacao("Classificação - Liga", classificacaoLiga)}
+
       {partidasGrupos.length > 0 && (
         <section className="time-card tabela-jogos">
           <h2 className="time-titulo">Jogos - Fase de Grupos</h2>
@@ -873,11 +1532,18 @@ function Sorteador() {
         const jogosDaFase = partidasEliminatorias.filter(
           (p: Partida) => p.fase === faseNome,
         );
+        const timeFolgaFase = folgasPorFase[faseNome];
         return (
           <section key={faseNome} className="time-card tabela-jogos">
             <h2 className="time-titulo">
               Mata-Mata — {formatarTituloFase(faseNome)}
             </h2>
+            {timeFolgaFase && (
+              <p className="aviso-folga">
+                Folga nesta fase: <strong>{timeFolgaFase}</strong> (avança
+                direto para a próxima fase)
+              </p>
+            )}
             {renderTabelaPartidas(jogosDaFase, false)}
           </section>
         );
@@ -892,6 +1558,9 @@ function Sorteador() {
 
       <button type="button" onClick={handleSortear}>
         Sortear
+      </button>
+      <button type="button" onClick={handleLimparSorteio}>
+        Limpar
       </button>
 
       {(modoTorneio === "mata-mata" || modoTorneio === "grupos-mata-mata") &&
